@@ -19,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { setPrivacy } from "@/lib/passport";
 import {
   RefreshCcw, AlertCircle, Wallet, Eye, EyeOff,
-  Share2, ExternalLink, Loader2, Radio,
+  Share2, ExternalLink, Loader2, Radio, Heart, Trophy,
 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
@@ -71,6 +71,8 @@ export function DashboardPage() {
     navigator.clipboard.writeText(url);
     toast({ title: "Share link copied", description: url });
   }
+
+  const myRank = leaderboard.findIndex((e) => e.address === address) + 1;
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
@@ -171,7 +173,7 @@ export function DashboardPage() {
             <CardContent><BadgeGrid badges={data.badges} /></CardContent>
           </Card>
 
-          {/* ── On-chain leaderboard ─────────────────────────────────────── */}
+          {/* ── On-chain leaderboard ─────────────────────────────────────────── */}
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="text-base flex items-center gap-2">
@@ -181,11 +183,16 @@ export function DashboardPage() {
                     <Radio className="w-2.5 h-2.5" />live on-chain
                   </span>
                 )}
+                {myRank > 0 && isOnChain && (
+                  <span className="text-[10px] text-secondary font-semibold">
+                    · You are #{myRank}
+                  </span>
+                )}
               </CardTitle>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground hidden sm:block">
-                  {isOnChain ? "All passport holders in the official collection" : "Ranked by score"}
-                </span>
+                <Link href="/leaderboard" className="text-xs text-secondary hover:underline hidden sm:block">
+                  Full leaderboard
+                </Link>
                 <Button variant="ghost" size="sm" onClick={reloadBoard} disabled={boardLoading}
                   className="h-7 w-7 p-0" title="Refresh leaderboard">
                   <RefreshCcw className={`w-3 h-3 ${boardLoading ? "animate-spin" : ""}`} />
@@ -200,6 +207,7 @@ export function DashboardPage() {
                 </div>
               ) : !isOnChain ? (
                 <div className="py-8 text-center text-sm text-muted-foreground space-y-1">
+                  <Trophy className="w-6 h-6 mx-auto mb-2 opacity-30" />
                   <p>Live leaderboard requires a Helius RPC endpoint.</p>
                   <p className="text-xs">Set <code className="font-mono">VITE_HELIUS_API_KEY</code> to enable.</p>
                 </div>
@@ -213,28 +221,43 @@ export function DashboardPage() {
                   return (
                     <div key={entry.address}
                       className={`flex items-center justify-between gap-3 rounded-lg border p-3 ${isYou ? "border-secondary/50 bg-secondary/5" : "border-border/60"}`}>
-                      <div>
-                        <div className="font-medium text-sm flex items-center gap-2">
-                          <span className="text-muted-foreground tabular-nums w-6">#{index + 1}</span>
-                          {isYou ? (
-                            <span className="text-secondary font-semibold">You</span>
-                          ) : (
-                            <span className="font-mono">{entry.address.slice(0, 4)}…{entry.address.slice(-4)}</span>
-                          )}
-                          {entry.tier && (
-                            <span className="text-[10px] text-muted-foreground border border-border/60 rounded-full px-1.5 py-0.5">
-                              {entry.tier}
-                            </span>
-                          )}
+                      <div className="flex items-start gap-3">
+                        <span className="text-muted-foreground tabular-nums text-sm w-6 shrink-0">#{index + 1}</span>
+                        <div>
+                          <div className="font-medium text-sm flex items-center gap-2">
+                            {isYou ? (
+                              <span className="text-secondary font-semibold">You</span>
+                            ) : (
+                              <span className="font-mono">{entry.address.slice(0, 4)}…{entry.address.slice(-4)}</span>
+                            )}
+                            {entry.tier && (
+                              <span className="text-[10px] text-muted-foreground border border-border/60 rounded-full px-1.5 py-0.5">
+                                {entry.tier}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground flex items-center gap-3 mt-0.5">
+                            <span>{entry.score} pts</span>
+                            {entry.endorsementWeight > 0 && (
+                              <span className="flex items-center gap-1 text-secondary">
+                                <Heart className="w-3 h-3" />
+                                {entry.endorsementWeight} endorse wt
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-muted-foreground pl-8">Score {entry.score}</div>
                       </div>
                       <Link href={`/p/${entry.address}`} className="text-xs text-secondary hover:underline shrink-0">
-                        View profile
+                        View
                       </Link>
                     </div>
                   );
                 })
+              )}
+              {isOnChain && leaderboard.length > 10 && (
+                <Link href="/leaderboard" className="block text-center text-xs text-secondary hover:underline pt-2">
+                  View all {leaderboard.length} passport holders →
+                </Link>
               )}
             </CardContent>
           </Card>
