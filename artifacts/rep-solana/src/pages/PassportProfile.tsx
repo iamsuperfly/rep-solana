@@ -3,6 +3,7 @@ import { useRoute, useLocation, Link } from "wouter";
 import { useReputation } from "@/hooks/use-reputation";
 import { usePassport } from "@/hooks/use-passport";
 import { useOnChainLeaderboard } from "@/hooks/use-leaderboard";
+import { useOnChainEndorsements } from "@/hooks/use-endorsements";
 import { PassportCard } from "@/components/PassportCard";
 import { ScoreBreakdown } from "@/components/ScoreBreakdown";
 import { BadgeGrid } from "@/components/BadgeGrid";
@@ -17,7 +18,7 @@ import {
   ArrowLeft, Sparkles, ShieldCheck, Loader2, RefreshCcw, Radio, Trophy,
 } from "lucide-react";
 import { ShareOnX } from "@/components/ShareOnX";
-import { scoreTier, getEndorsementView } from "@/lib/passport";
+import { scoreTier } from "@/lib/passport";
 import {
   explorerTx, explorerAddress, solscanAsset,
   OFFICIAL_COLLECTION_MINT, OFFICIAL_MERKLE_TREE,
@@ -44,6 +45,13 @@ export function PassportProfilePage() {
     reload: reloadBoard,
   } = useOnChainLeaderboard();
 
+  const {
+    received: endorsementsReceived,
+    sent: endorsementsSent,
+    loading: endorseLoading,
+    reload: reloadEndorsements,
+  } = useOnChainEndorsements(validAddress);
+
   if (!address || !validAddress) {
     return (
       <div className="mx-auto max-w-md px-4 py-24 text-center">
@@ -69,25 +77,20 @@ export function PassportProfilePage() {
   const isOwner = publicKey?.toBase58() === validAddress;
   const earnedBadgeLabels = data?.badges.filter((b) => b.earned).map((b) => b.label) ?? [];
   const tierLabel = data ? scoreTier(data.score.total).label : undefined;
-
   const currentRank = leaderboard.findIndex((e) => e.address === validAddress) + 1;
-  const endorsementView = getEndorsementView(validAddress);
 
   return (
     <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
 
-      {/* ── Header actions ─────────────────────────────────────────────
+      {/* ── Header actions ──────────────────────────────────────────────
           Owner:      [📸 Screenshot] [Share on X] [Copy link] [Solscan]
           Non-owner:  [Solscan] [Endorse]
-          (Endorse is never shown to the owner of the profile)
       ── */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="gap-2 -ml-2">
           <ArrowLeft className="w-4 h-4" /> Home
         </Button>
-
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Owner-only actions */}
           {isOwner && (
             <>
               <Button variant="outline" size="sm" className="gap-2">📸 Screenshot</Button>
@@ -105,15 +108,11 @@ export function PassportProfilePage() {
               </Button>
             </>
           )}
-
-          {/* Always visible — Solscan */}
           <a href={`https://solscan.io/account/${validAddress}`} target="_blank" rel="noreferrer">
             <Button variant="outline" size="sm" className="gap-2">
               <ExternalLink className="w-3.5 h-3.5" />Solscan
             </Button>
           </a>
-
-          {/* Non-owner only — Endorse (only if they have a passport) */}
           {!isOwner && passport && (
             <EndorseDialog recipientAddress={validAddress} network="devnet" />
           )}
@@ -154,7 +153,7 @@ export function PassportProfilePage() {
             </Card>
           )}
 
-          {/* ── On-chain leaderboard ─────────────────────────────────────── */}
+          {/* ── On-chain leaderboard ─────────────────────────────────── */}
           <Card>
             <CardHeader className="flex-row items-center justify-between gap-2">
               <CardTitle className="text-base flex items-center gap-2">
@@ -213,7 +212,6 @@ export function PassportProfilePage() {
                                 </span>
                               )}
                             </div>
-                            {/* Endorsement weight — always shown; "—" means passport predates the attribute */}
                             <div className="text-[11px] text-muted-foreground flex items-center gap-3 mt-0.5">
                               <span className="font-semibold text-foreground">{entry.score} pts</span>
                               <span className="flex items-center gap-1">
@@ -252,35 +250,54 @@ export function PassportProfilePage() {
                   <CardContent><ScoreBreakdown breakdown={data.score} /></CardContent>
                 </Card>
 
+                {/* ── Who Endorsed Me — on-chain ──────────────────────── */}
                 <Card>
-                  <CardHeader><CardTitle className="text-base">Who Endorsed Me</CardTitle></CardHeader>
+                  <CardHeader className="flex-row items-center justify-between gap-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      Who Endorsed Me
+                      <span className="text-[10px] font-mono text-secondary border border-secondary/40 rounded-full px-1.5 py-0.5">on-chain</span>
+                    </CardTitle>
+                    <Button variant="ghost" size="sm" onClick={reloadEndorsements} disabled={endorseLoading}
+                      className="h-7 w-7 p-0" title="Refresh endorsements">
+                      <RefreshCcw className={`w-3 h-3 ${endorseLoading ? "animate-spin" : ""}`} />
+                    </Button>
+                  </CardHeader>
                   <CardContent>
-                    {endorsementView.received.length === 0 ? (
+                    {endorseLoading ? (
+                      <div className="py-6 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />Scanning chain…
+                      </div>
+                    ) : endorsementsReceived.length === 0 ? (
                       <div className="text-sm text-muted-foreground py-6 text-center">
                         <Heart className="w-6 h-6 mx-auto mb-2 opacity-40" />
-                        No endorsements yet.{!isOwner && " Be the first."}
+                        No endorsements found on-chain yet.{!isOwner && " Be the first."}
                       </div>
                     ) : (
                       <ul className="space-y-3">
-                        {endorsementView.received.map((e) => (
+                        {endorsementsReceived.map((e) => (
                           <li key={e.txSignature}
                             className="flex items-start gap-3 text-sm border-b border-border/40 last:border-0 pb-3 last:pb-0">
                             <Heart className="w-4 h-4 text-secondary mt-0.5 shrink-0" />
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <Link href={`/p/${e.from}`} className="font-mono text-xs hover:underline">{shortAddress(e.from)}</Link>
+                                <Link href={`/p/${e.from}`} className="font-mono text-xs hover:underline">
+                                  {shortAddress(e.from)}
+                                </Link>
                                 <span className="text-xs text-muted-foreground">·</span>
                                 <span className="text-xs text-secondary font-semibold">+{e.amountSol} SOL</span>
-                                {e.fromScore !== undefined && (
-                                  <><span className="text-xs text-muted-foreground">·</span>
-                                    <span className="text-xs text-primary font-semibold">Endorser score: {e.fromScore}</span></>
+                                {e.ts > 0 && (
+                                  <span className="text-xs text-muted-foreground">{timeAgo(e.ts / 1000)}</span>
                                 )}
-                                <span className="text-xs text-muted-foreground">{timeAgo(e.ts / 1000)}</span>
                               </div>
-                              {e.message && <div className="text-xs text-muted-foreground mt-1">"{e.message}"</div>}
-                              <a href={`https://solscan.io/tx/${e.txSignature}${passport?.network === "devnet" ? "?cluster=devnet" : ""}`}
-                                target="_blank" rel="noreferrer"
-                                className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 mt-1">
+                              {e.message && (
+                                <div className="text-xs text-muted-foreground mt-1">"{e.message}"</div>
+                              )}
+                              <a
+                                href={`https://solscan.io/tx/${e.txSignature}?cluster=devnet`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 mt-1"
+                              >
                                 View tx <ExternalLink className="w-3 h-3" />
                               </a>
                             </div>
@@ -291,36 +308,51 @@ export function PassportProfilePage() {
                   </CardContent>
                 </Card>
 
+                {/* ── Who I've Endorsed — owner only, on-chain ─────────── */}
                 {isOwner && (
                   <Card>
-                    <CardHeader><CardTitle className="text-base">Who I've Endorsed</CardTitle></CardHeader>
+                    <CardHeader className="flex-row items-center justify-between gap-2">
+                      <CardTitle className="text-base flex items-center gap-2">
+                        Who I've Endorsed
+                        <span className="text-[10px] font-mono text-secondary border border-secondary/40 rounded-full px-1.5 py-0.5">on-chain</span>
+                      </CardTitle>
+                    </CardHeader>
                     <CardContent>
-                      {endorsementView.sent.length === 0 ? (
+                      {endorseLoading ? (
+                        <div className="py-6 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin" />Scanning chain…
+                        </div>
+                      ) : endorsementsSent.length === 0 ? (
                         <div className="text-sm text-muted-foreground py-6 text-center">
                           <Heart className="w-6 h-6 mx-auto mb-2 opacity-40" />
-                          You haven't endorsed anyone yet.
+                          No outgoing endorsements found on-chain yet.
                         </div>
                       ) : (
                         <ul className="space-y-3">
-                          {endorsementView.sent.map((item) => (
-                            <li key={item.endorsement.txSignature}
+                          {endorsementsSent.map((item) => (
+                            <li key={item.txSignature}
                               className="flex items-start gap-3 text-sm border-b border-border/40 last:border-0 pb-3 last:pb-0">
                               <Heart className="w-4 h-4 text-secondary mt-0.5 shrink-0" />
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <Link href={`/p/${item.to}`} className="font-mono text-xs hover:underline">{shortAddress(item.to)}</Link>
+                                  <Link href={`/p/${item.to}`} className="font-mono text-xs hover:underline">
+                                    {shortAddress(item.to)}
+                                  </Link>
                                   <span className="text-xs text-muted-foreground">·</span>
-                                  <span className="text-xs text-secondary font-semibold">+{item.endorsement.amountSol} SOL</span>
-                                  {item.recipientScore !== undefined && (
-                                    <><span className="text-xs text-muted-foreground">·</span>
-                                      <span className="text-xs text-primary font-semibold">Their score: {item.recipientScore}</span></>
+                                  <span className="text-xs text-secondary font-semibold">+{item.amountSol} SOL</span>
+                                  {item.ts > 0 && (
+                                    <span className="text-xs text-muted-foreground">{timeAgo(item.ts / 1000)}</span>
                                   )}
-                                  <span className="text-xs text-muted-foreground">{timeAgo(item.endorsement.ts / 1000)}</span>
                                 </div>
-                                {item.endorsement.message && <div className="text-xs text-muted-foreground mt-1">"{item.endorsement.message}"</div>}
-                                <a href={`https://solscan.io/tx/${item.endorsement.txSignature}${passport?.network === "devnet" ? "?cluster=devnet" : ""}`}
-                                  target="_blank" rel="noreferrer"
-                                  className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 mt-1">
+                                {item.message && (
+                                  <div className="text-xs text-muted-foreground mt-1">"{item.message}"</div>
+                                )}
+                                <a
+                                  href={`https://solscan.io/tx/${item.txSignature}?cluster=devnet`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 mt-1"
+                                >
                                   View tx <ExternalLink className="w-3 h-3" />
                                 </a>
                               </div>
@@ -338,7 +370,6 @@ export function PassportProfilePage() {
                 <CardContent><BadgeGrid badges={data.badges} /></CardContent>
               </Card>
 
-              {/* ── cNFT card — always shows OFFICIAL addresses ─────────── */}
               {passport?.cnft && (
                 <Card className="border-secondary/40 bg-secondary/5">
                   <CardHeader>
@@ -365,7 +396,6 @@ export function PassportProfilePage() {
                 </Card>
               )}
 
-              {/* ── Verifiable claim — owner-only (reads from browser cache) ── */}
               {passport && isOwner && (
                 <Card className="border-border/40 bg-card/40">
                   <CardHeader>
@@ -379,8 +409,11 @@ export function PassportProfilePage() {
                   <CardContent className="space-y-2">
                     <Field label="Passport ID" value={passport.id} mono />
                     <Field label="Owner" value={passport.address} mono />
-                    <Field label={passport.cnft ? "Mint signature" : "Owner signature"}
-                      value={shortAddress(passport.signatureBase58, 16, 16)} mono />
+                    <Field
+                      label={passport.cnft ? "Mint signature" : "Owner signature"}
+                      value={shortAddress(passport.signatureBase58, 16, 16)}
+                      mono
+                    />
                     <details className="mt-3">
                       <summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
                         View raw metadata JSON
@@ -395,7 +428,6 @@ export function PassportProfilePage() {
             </>
           )}
 
-          {/* ── Bottom share card — owner only ──────────────────────────── */}
           {isOwner && (
             <Card>
               <CardContent className="p-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
