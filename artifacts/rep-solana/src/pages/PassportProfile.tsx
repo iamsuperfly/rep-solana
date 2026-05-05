@@ -75,24 +75,48 @@ export function PassportProfilePage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
+
+      {/* ── Header actions ─────────────────────────────────────────────
+          Owner:      [📸 Screenshot] [Share on X] [Copy link] [Solscan]
+          Non-owner:  [Solscan] [Endorse]
+          (Endorse is never shown to the owner of the profile)
+      ── */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="gap-2 -ml-2">
           <ArrowLeft className="w-4 h-4" /> Home
         </Button>
+
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" className="gap-2">📸 Screenshot</Button>
-          <ShareOnX address={validAddress} score={data?.score.total} tier={tierLabel}
-            badges={earnedBadgeLabels} shareKind="passport" variant="outline" />
-          <Button variant="outline" size="sm" onClick={copyShare} className="gap-2">
-            {copied ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? "Copied" : "Copy link"}
-          </Button>
+          {/* Owner-only actions */}
+          {isOwner && (
+            <>
+              <Button variant="outline" size="sm" className="gap-2">📸 Screenshot</Button>
+              <ShareOnX
+                address={validAddress}
+                score={data?.score.total}
+                tier={tierLabel}
+                badges={earnedBadgeLabels}
+                shareKind="passport"
+                variant="outline"
+              />
+              <Button variant="outline" size="sm" onClick={copyShare} className="gap-2">
+                {copied ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+            </>
+          )}
+
+          {/* Always visible — Solscan */}
           <a href={`https://solscan.io/account/${validAddress}`} target="_blank" rel="noreferrer">
             <Button variant="outline" size="sm" className="gap-2">
               <ExternalLink className="w-3.5 h-3.5" />Solscan
             </Button>
           </a>
-          {!isOwner && passport && <EndorseDialog recipientAddress={validAddress} network="devnet" />}
+
+          {/* Non-owner only — Endorse (only if they have a passport) */}
+          {!isOwner && passport && (
+            <EndorseDialog recipientAddress={validAddress} network="devnet" />
+          )}
         </div>
       </div>
 
@@ -189,14 +213,16 @@ export function PassportProfilePage() {
                                 </span>
                               )}
                             </div>
+                            {/* Endorsement weight — always shown; "—" means passport predates the attribute */}
                             <div className="text-[11px] text-muted-foreground flex items-center gap-3 mt-0.5">
-                              <span>{entry.score} pts</span>
-                              {entry.endorsementWeight > 0 && (
-                                <span className="flex items-center gap-1 text-secondary">
-                                  <Heart className="w-3 h-3" />
-                                  {entry.endorsementWeight} endorse wt
-                                </span>
-                              )}
+                              <span className="font-semibold text-foreground">{entry.score} pts</span>
+                              <span className="flex items-center gap-1">
+                                <Heart className={`w-3 h-3 ${entry.endorsementWeight > 0 ? "text-secondary" : "text-muted-foreground/40"}`} />
+                                {entry.endorsementWeight > 0
+                                  ? <span className="text-secondary">{entry.endorsementWeight} endorse wt</span>
+                                  : <span className="text-muted-foreground/60">— endorse wt</span>
+                                }
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -339,7 +365,8 @@ export function PassportProfilePage() {
                 </Card>
               )}
 
-              {passport && (
+              {/* ── Verifiable claim — owner-only (reads from browser cache) ── */}
+              {passport && isOwner && (
                 <Card className="border-border/40 bg-card/40">
                   <CardHeader>
                     <CardTitle className="text-base flex items-center gap-2">
@@ -352,7 +379,6 @@ export function PassportProfilePage() {
                   <CardContent className="space-y-2">
                     <Field label="Passport ID" value={passport.id} mono />
                     <Field label="Owner" value={passport.address} mono />
-                    <Field label="Issued" value={new Date(passport.mintedAt).toLocaleString()} />
                     <Field label={passport.cnft ? "Mint signature" : "Owner signature"}
                       value={shortAddress(passport.signatureBase58, 16, 16)} mono />
                     <details className="mt-3">
@@ -369,21 +395,24 @@ export function PassportProfilePage() {
             </>
           )}
 
-          <Card>
-            <CardContent className="p-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
-              <div className="flex items-center gap-3">
-                <Share2 className="w-5 h-5 text-muted-foreground" />
-                <div>
-                  <div className="text-sm font-medium">Share this passport</div>
-                  <div className="text-xs text-muted-foreground">/p/{shortAddress(validAddress)}</div>
+          {/* ── Bottom share card — owner only ──────────────────────────── */}
+          {isOwner && (
+            <Card>
+              <CardContent className="p-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+                <div className="flex items-center gap-3">
+                  <Share2 className="w-5 h-5 text-muted-foreground" />
+                  <div>
+                    <div className="text-sm font-medium">Share this passport</div>
+                    <div className="text-xs text-muted-foreground">/p/{shortAddress(validAddress)}</div>
+                  </div>
                 </div>
-              </div>
-              <Button variant="outline" onClick={copyShare} className="gap-2">
-                {copied ? <Check className="w-4 h-4 text-secondary" /> : <Copy className="w-4 h-4" />}
-                {copied ? "Copied!" : "Copy share link"}
-              </Button>
-            </CardContent>
-          </Card>
+                <Button variant="outline" onClick={copyShare} className="gap-2">
+                  {copied ? <Check className="w-4 h-4 text-secondary" /> : <Copy className="w-4 h-4" />}
+                  {copied ? "Copied!" : "Copy share link"}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
         </>
       )}
     </div>

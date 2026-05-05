@@ -38,11 +38,6 @@ export function buildUmi(walletAdapter: WalletAdapter): Umi {
 // ---------------------------------------------------------------------------
 // Authority helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Derive the public key of the tree authority from VITE_TREE_DELEGATE_SECRET.
- * No RPC call needed — used to show/hide the "Setup New Merkle Tree" button.
- */
 export function getTreeDelegatePublicKey(): string | null {
   const secret = (import.meta.env.VITE_TREE_DELEGATE_SECRET as string | undefined) ?? "";
   if (!secret) return null;
@@ -57,12 +52,26 @@ export function getTreeDelegatePublicKey(): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Capacity: count minted passports in the official collection via DAS
+// Capacity: count minted passports in the OFFICIAL MERKLE TREE via DAS
 // ---------------------------------------------------------------------------
 
+interface DasAssetItem {
+  burnt?: boolean;
+  compression?: { tree?: string };
+}
+interface DasGroupResult {
+  total?: number;
+  items?: DasAssetItem[];
+}
+
 /**
- * Query total mints in the official collection using getAssetsByGroup.
- * Returns null if no DAS-capable RPC is configured.
+ * Count how many leaf slots are used in OFFICIAL_MERKLE_TREE specifically.
+ *
+ * Strategy: fetch all assets in the collection (limit 1000) then count only
+ * those that live on OFFICIAL_MERKLE_TREE and are not burned.
+ * This is accurate even if the collection spans multiple trees over time.
+ *
+ * Returns null when no DAS-capable RPC is configured.
  */
 export async function getTreeMintCount(): Promise<number | null> {
   const rpcUrl = getDevnetRpcUrl();
@@ -78,14 +87,23 @@ export async function getTreeMintCount(): Promise<number | null> {
         params: {
           groupKey: "collection",
           groupValue: OFFICIAL_COLLECTION_MINT,
-          limit: 1,
+          limit: 1000,
           page: 1,
         },
       }),
     });
     if (!res.ok) return null;
-    const json = (await res.json()) as { result?: { total?: number } };
-    return typeof json.result?.total === "number" ? json.result.total : null;
+    const json = (await res.json()) as { result?: DasGroupResult };
+    const items = json.result?.items ?? [];
+    if (items.length === 0) {
+      // DAS returned an empty items array — fall back to total field
+      return typeof json.result?.total === "number" ? json.result.total : null;
+    }
+    // Count only live (non-burned) assets that actually sit on the active tree
+    const inTree = items.filter(
+      (item) => !item.burnt && item.compression?.tree === OFFICIAL_MERKLE_TREE,
+    ).length;
+    return inTree;
   } catch {
     return null;
   }
@@ -157,10 +175,6 @@ export interface NewTreeResult {
   treeSignature: string;
 }
 
-/**
- * Create a fresh tree under the existing official collection.
- * After creation, update OFFICIAL_MERKLE_TREE in this file and redeploy.
- */
 export async function createNewMerkleTree(walletAdapter: WalletAdapter): Promise<NewTreeResult> {
   if (!walletAdapter.publicKey) throw new Error("Wallet not connected");
   const umi = buildUmi(walletAdapter);
