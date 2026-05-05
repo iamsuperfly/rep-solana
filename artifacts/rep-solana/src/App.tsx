@@ -7,6 +7,7 @@ import { Navbar } from "@/components/Navbar";
 import { LandingPage } from "@/pages/Landing";
 import { DashboardPage } from "@/pages/Dashboard";
 import { PassportProfilePage } from "@/pages/PassportProfile";
+import { LeaderboardPage } from "@/pages/Leaderboard";
 import { VerifyPage } from "@/pages/Verify";
 import NotFound from "@/pages/not-found";
 
@@ -17,6 +18,7 @@ function Router() {
     <Switch>
       <Route path="/" component={LandingPage} />
       <Route path="/dashboard" component={DashboardPage} />
+      <Route path="/leaderboard" component={LeaderboardPage} />
       <Route path="/p/:address" component={PassportProfilePage} />
       <Route path="/verify" component={VerifyPage} />
       <Route path="/verify/:address" component={VerifyPage} />
