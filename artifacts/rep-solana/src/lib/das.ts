@@ -75,6 +75,20 @@ export function parseScoreFromAsset(asset: DasAsset, json: PassportJsonShape | n
   return null;
 }
 
+/**
+ * Parse endorsement weight from the cNFT's on-chain attributes.
+ * Returns 0 if the attribute isn't present (pre-v2.1 mints).
+ */
+export function parseEndorsementWeightFromAsset(asset: DasAsset): number {
+  const attrs = asset.content?.metadata?.attributes ?? [];
+  const attr = attrs.find((a) => a.trait_type === "Endorsement Weight");
+  if (!attr) return 0;
+  const v = attr.value;
+  if (typeof v === "number") return v;
+  const n = parseInt(String(v), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
 // ---------------------------------------------------------------------------
 // Live on-chain leaderboard — all passport holders in the official collection
 // ---------------------------------------------------------------------------
@@ -86,6 +100,8 @@ export interface OnChainLeaderboardEntry {
   /** Tier label parsed from the cNFT name ("Legendary", "Trusted", …). */
   tier: string;
   assetId: string;
+  /** Endorsement weight baked into the cNFT at mint time (0 for pre-v2.1 passports). */
+  endorsementWeight: number;
 }
 
 /**
@@ -116,12 +132,14 @@ export async function getOnChainLeaderboard(): Promise<OnChainLeaderboardEntry[]
 
     // Parse tier from name: "RepSolana #100 · Legendary" → "Legendary"
     const name = asset.content?.metadata?.name ?? "";
-    const tierMatch = name.split("·");
-    const tier = tierMatch.length > 1 ? tierMatch[tierMatch.length - 1].trim() : "";
+    const parts = name.split("·");
+    const tier = parts.length > 1 ? parts[parts.length - 1].trim() : "";
+
+    const endorsementWeight = parseEndorsementWeightFromAsset(asset);
 
     const existing = byOwner.get(owner);
     if (!existing || score > existing.score) {
-      byOwner.set(owner, { address: owner, score, tier, assetId: asset.id });
+      byOwner.set(owner, { address: owner, score, tier, assetId: asset.id, endorsementWeight });
     }
   }
 
@@ -153,18 +171,29 @@ export async function findAllRepSolanaPassports(walletAddress: string): Promise<
   return verified;
 }
 
-export async function findRepSolanaPassportForWallet(walletAddress: string, expected?: { collectionMint?: string; merkleTree?: string }): Promise<VerifiedPassport | null> {
+/**
+ * Find a single RepSolana passport for a wallet.
+ *
+ * When `expected.collectionMint` is provided the match is STRICT —
+ * if no asset belongs to that collection, null is returned even if the
+ * wallet has other REPSOL assets.  This ensures wallets with old
+ * personal-collection passports correctly get chainHasPassport = false,
+ * so the Mint button is shown.
+ *
+ * `merkleTree` is intentionally NOT used as a strict filter: the collection
+ * is the stable identifier; trees rotate when they fill up.
+ */
+export async function findRepSolanaPassportForWallet(walletAddress: string, expected?: { collectionMint?: string }): Promise<VerifiedPassport | null> {
   const result = await getAssetsByOwner(walletAddress, 1, 100);
   let candidates = result.items.filter(isRepSolanaPassport);
   if (candidates.length === 0) return null;
 
   if (expected?.collectionMint) {
-    const filtered = candidates.filter((c) => c.grouping?.find((g) => g.group_key === "collection")?.group_value === expected.collectionMint);
-    if (filtered.length > 0) candidates = filtered;
-  }
-  if (expected?.merkleTree) {
-    const filtered = candidates.filter((c) => c.compression?.tree === expected.merkleTree);
-    if (filtered.length > 0) candidates = filtered;
+    // STRICT filter — no fallback to unfiltered list
+    candidates = candidates.filter((c) =>
+      c.grouping?.find((g) => g.group_key === "collection")?.group_value === expected.collectionMint
+    );
+    if (candidates.length === 0) return null;
   }
 
   const withScore = candidates.filter((c) => parseScoreFromAsset(c, null) !== null);
