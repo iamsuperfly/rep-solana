@@ -4,15 +4,8 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletConnectButton } from "@/components/WalletConnectButton";
 import { Button } from "@/components/ui/button";
 import {
-  Sparkles,
-  ShieldCheck,
-  Activity,
-  Layers,
-  Eye,
-  Github,
-  ArrowRight,
-  Zap,
-  Lock,
+  Sparkles, ShieldCheck, Activity, Lock,
+  Eye, ArrowRight, Zap,
 } from "lucide-react";
 
 export function LandingPage() {
@@ -86,16 +79,11 @@ export function LandingPage() {
                 Verify a passport
               </Button>
             </Link>
-            <a
-              href="https://github.com/iamsuperfly/rep-solana"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <Link href="/leaderboard">
               <Button size="lg" variant="outline" className="gap-2 border-border/80">
-                <Github className="w-4 h-4" />
-                View on GitHub
+                View Leaderboard
               </Button>
-            </a>
+            </Link>
           </motion.div>
 
           <motion.div
@@ -106,12 +94,11 @@ export function LandingPage() {
           >
             <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-secondary" /> Phantom + Solflare</span>
             <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-primary" /> Compressed NFTs</span>
-            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-accent" /> Helius RPC ready</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-accent" /> Powered by Helius</span>
             <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400" /> Open source</span>
           </motion.div>
         </div>
 
-        {/* Hero passport mock */}
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
@@ -131,7 +118,6 @@ export function LandingPage() {
           <p className="mt-3 text-muted-foreground text-center max-w-xl mx-auto">
             Built around four primitives that turn anonymous wallets into trusted citizens.
           </p>
-
           <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <FeatureCard
               icon={Activity}
@@ -146,7 +132,7 @@ export function LandingPage() {
             <FeatureCard
               icon={ShieldCheck}
               title="On-Chain Endorsements"
-              body="Anyone can endorse a passport with a real 0.001 SOL transfer + signed memo. Endorsements compound — your network is your collateral."
+              body="Anyone can endorse a passport with a real 0.001 SOL transfer + signed memo. Endorsements are recorded on-chain and visible cross-device."
             />
             <FeatureCard
               icon={Lock}
@@ -165,7 +151,7 @@ export function LandingPage() {
             <Step
               n={1}
               title="Connect"
-              body="Phantom, Solflare, Backpack — instant. We read your transaction history live from a public RPC (or Helius if configured)."
+              body="Phantom, Solflare, Backpack — instant. We read your transaction history live from Helius RPC for maximum accuracy and speed."
             />
             <Step
               n={2}
@@ -204,30 +190,11 @@ export function LandingPage() {
           </div>
         </div>
       </section>
-
-      <footer className="py-10 border-t border-border/40">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
-          <div>RepSolana — built for the Colosseum Frontier Hackathon · Open source · MIT</div>
-          <div className="flex items-center gap-4">
-            <a href="https://github.com/iamsuperfly/rep-solana" target="_blank" rel="noreferrer" className="hover:text-foreground transition-colors">GitHub</a>
-            <span>·</span>
-            <span>Solana Mainnet & Devnet</span>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 }
 
-function FeatureCard({
-  icon: Icon,
-  title,
-  body,
-}: {
-  icon: typeof Sparkles;
-  title: string;
-  body: string;
-}) {
+function FeatureCard({ icon: Icon, title, body }: { icon: typeof Sparkles; title: string; body: string }) {
   return (
     <motion.div
       whileHover={{ y: -4 }}
@@ -246,9 +213,7 @@ function FeatureCard({
 function Step({ n, title, body }: { n: number; title: string; body: string }) {
   return (
     <div className="relative rounded-xl p-6 border border-border/60 bg-card/40">
-      <div className="text-5xl font-extrabold text-gradient-solana opacity-40 leading-none">
-        0{n}
-      </div>
+      <div className="text-5xl font-extrabold text-gradient-solana opacity-40 leading-none">0{n}</div>
       <h3 className="mt-4 text-lg font-semibold">{title}</h3>
       <p className="mt-2 text-sm text-muted-foreground">{body}</p>
     </div>
@@ -286,7 +251,7 @@ function FloatingPassportPreview() {
             <circle cx="90" cy="90" r="76" fill="none" stroke="url(#heroRing)" strokeWidth="12"
               strokeDasharray={`${(78 / 100) * 477} 477`} strokeLinecap="round"/>
           </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center -rotate-0">
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span className="text-5xl font-extrabold text-gradient-solana">78</span>
             <span className="text-xs text-muted-foreground">/ 100</span>
           </div>
