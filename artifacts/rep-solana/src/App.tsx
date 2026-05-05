@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SolanaProvider } from "@/components/SolanaProvider";
 import { Navbar } from "@/components/Navbar";
+import { Footer } from "@/components/Footer";
 import { LandingPage } from "@/pages/Landing";
 import { DashboardPage } from "@/pages/Dashboard";
 import { PassportProfilePage } from "@/pages/PassportProfile";
@@ -38,6 +39,7 @@ function App() {
               <main className="flex-1">
                 <Router />
               </main>
+              <Footer />
             </div>
           </WouterRouter>
           <Toaster />
