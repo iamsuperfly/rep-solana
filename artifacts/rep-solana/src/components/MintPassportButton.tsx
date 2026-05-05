@@ -1,14 +1,14 @@
 /**
  * Mint button — fully on-chain driven.
  *
- * Source of truth for "does this wallet have a passport?" is the Solana DAS
- * indexer (Helius), NOT browser localStorage.  localStorage is a write-through
- * cache only.
- *
- * Fix for old wallets: when DAS is unavailable, we now verify that the cached
- * localStorage passport belongs to the OFFICIAL collection before treating it
- * as "already minted". Old-collection passports are ignored → the Mint button
- * is shown, allowing the user to re-mint into the official collection.
+ * Key fixes:
+ *  1. findRepSolanaPassportForWallet now uses STRICT collection filter — wallets
+ *     whose passports are in a different collection get chainHasPassport=false
+ *     and see the Mint button (not "Passport up to date").
+ *  2. merkleTree is NOT passed to DAS lookup — only the collection is the stable
+ *     identifier. When a new tree is added, old-tree passports still register as
+ *     valid because they share the same official collection.
+ *  3. localStorage fallback also checks official collection membership.
  */
 import { useEffect, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -100,11 +100,14 @@ export function MintPassportButton({
     if (!dasAvailable) { setHydrating(false); return; }
     if (!silent) setHydrating(true);
     try {
-      const cfg = getDevnetConfig(profile.address);
+      // Only filter by collection — NOT by merkleTree.
+      // The collection is the stable identifier; trees rotate when full.
+      // findRepSolanaPassportForWallet now applies a STRICT collection filter:
+      // if the wallet has no asset in OFFICIAL_COLLECTION_MINT it returns null.
       const found = await findRepSolanaPassportForWallet(profile.address, {
-        collectionMint: cfg.collectionMint,
-        merkleTree: cfg.merkleTree,
+        collectionMint: OFFICIAL_COLLECTION_MINT,
       });
+
       if (!found) {
         if (preferAssetId) return;
         setChainHasPassport(false);
@@ -114,6 +117,7 @@ export function MintPassportButton({
         return;
       }
       if (preferAssetId && found.assetId !== preferAssetId) return;
+
       const score = parseScoreFromAsset(found.asset, found.json);
       setChainHasPassport(true);
       setChainScore(score);
@@ -190,10 +194,10 @@ export function MintPassportButton({
     );
   }
 
-  // ── hasPassport: DAS is authoritative when available.
-  // When DAS is unavailable, only trust localStorage if the cached passport
-  // is from the OFFICIAL collection — old-collection passports are treated
-  // as "not minted" so the Mint button appears.
+  // DAS is authoritative when available.
+  // Without DAS, only trust localStorage if the cached passport belongs to
+  // the OFFICIAL collection — old-collection passports are ignored so the
+  // Mint button appears, letting users re-mint into the official collection.
   const isOfficialCollectionPassport = existing?.cnft?.collectionMint === OFFICIAL_COLLECTION_MINT;
   const hasPassport =
     chainHasPassport === true ||
@@ -251,8 +255,8 @@ export function MintPassportButton({
           {liveLoading ? `Passport on-chain · score ${onChainScore}` : `Passport up to date · score ${onChainScore}`}
         </Button>
         <p className="text-[11px] text-muted-foreground text-center">
-          {liveLoading ? <>Loading live score to compare against on-chain value…</> : (
-            <>Live score is {liveScore} — only {absDelta} pts off-chain. Re-mint when gap is more than {UPDATE_THRESHOLD} pts.</>
+          {liveLoading ? <>Loading live score…</> : (
+            <>Live score is {liveScore} — only {absDelta} pts off-chain. Re-mints when gap exceeds {UPDATE_THRESHOLD} pts.</>
           )}
         </p>
         {hasBrokenUri && (
