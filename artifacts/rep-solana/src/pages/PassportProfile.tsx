@@ -1,13 +1,3 @@
-/**
- * Public, shareable passport profile page.
- * URL: /p/<wallet-address>
- *
- * Changes:
- *   • Leaderboard now reads from DAS (live on-chain) via useOnChainLeaderboard.
- *   • cNFT "Soulbound" card always shows OFFICIAL_COLLECTION_MINT /
- *     OFFICIAL_MERKLE_TREE instead of stale localStorage values so wallets
- *     that minted into an old personal collection no longer show wrong addresses.
- */
 import { useEffect, useState } from "react";
 import { useRoute, useLocation, Link } from "wouter";
 import { useReputation } from "@/hooks/use-reputation";
@@ -24,7 +14,7 @@ import { shortAddress, timeAgo } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import {
   Share2, Copy, Check, Heart, ExternalLink, ShieldAlert,
-  ArrowLeft, Sparkles, ShieldCheck, Loader2, RefreshCcw, Radio,
+  ArrowLeft, Sparkles, ShieldCheck, Loader2, RefreshCcw, Radio, Trophy,
 } from "lucide-react";
 import { ShareOnX } from "@/components/ShareOnX";
 import { scoreTier, getEndorsementView } from "@/lib/passport";
@@ -80,9 +70,7 @@ export function PassportProfilePage() {
   const earnedBadgeLabels = data?.badges.filter((b) => b.earned).map((b) => b.label) ?? [];
   const tierLabel = data ? scoreTier(data.score.total).label : undefined;
 
-  // Rank from the on-chain leaderboard
   const currentRank = leaderboard.findIndex((e) => e.address === validAddress) + 1;
-
   const endorsementView = getEndorsementView(validAddress);
 
   return (
@@ -153,14 +141,20 @@ export function PassportProfilePage() {
                   </span>
                 )}
               </CardTitle>
-              <Button variant="ghost" size="sm" onClick={reloadBoard} disabled={boardLoading}
-                className="h-7 w-7 p-0" title="Refresh">
-                <RefreshCcw className={`w-3 h-3 ${boardLoading ? "animate-spin" : ""}`} />
-              </Button>
+              <div className="flex items-center gap-2">
+                <Link href="/leaderboard" className="text-xs text-secondary hover:underline hidden sm:block">
+                  Full leaderboard
+                </Link>
+                <Button variant="ghost" size="sm" onClick={reloadBoard} disabled={boardLoading}
+                  className="h-7 w-7 p-0" title="Refresh">
+                  <RefreshCcw className={`w-3 h-3 ${boardLoading ? "animate-spin" : ""}`} />
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               {isOnChain && currentRank > 0 && (
-                <div className="text-xs text-secondary font-medium">
+                <div className="text-xs text-secondary font-medium flex items-center gap-1">
+                  <Trophy className="w-3 h-3" />
                   #{currentRank} of {leaderboard.length} passport holders
                 </div>
               )}
@@ -182,21 +176,31 @@ export function PassportProfilePage() {
                     return (
                       <div key={entry.address}
                         className={`flex items-center justify-between gap-3 rounded-lg border p-3 ${isThis ? "border-secondary/50 bg-secondary/5" : "border-border/60"}`}>
-                        <div>
-                          <div className="font-medium text-sm flex items-center gap-2">
-                            <span className="text-muted-foreground tabular-nums w-6">#{index + 1}</span>
-                            <span className={`font-mono ${isThis ? "text-secondary font-semibold" : ""}`}>
-                              {shortAddress(entry.address, 6, 6)}
-                            </span>
-                            {entry.tier && (
-                              <span className="text-[10px] text-muted-foreground border border-border/60 rounded-full px-1.5 py-0.5">
-                                {entry.tier}
+                        <div className="flex items-start gap-3">
+                          <span className="text-muted-foreground tabular-nums text-sm w-6 shrink-0">#{index + 1}</span>
+                          <div>
+                            <div className="font-medium text-sm flex items-center gap-2">
+                              <span className={`font-mono ${isThis ? "text-secondary font-semibold" : ""}`}>
+                                {shortAddress(entry.address, 6, 6)}
                               </span>
-                            )}
+                              {entry.tier && (
+                                <span className="text-[10px] text-muted-foreground border border-border/60 rounded-full px-1.5 py-0.5">
+                                  {entry.tier}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground flex items-center gap-3 mt-0.5">
+                              <span>{entry.score} pts</span>
+                              {entry.endorsementWeight > 0 && (
+                                <span className="flex items-center gap-1 text-secondary">
+                                  <Heart className="w-3 h-3" />
+                                  {entry.endorsementWeight} endorse wt
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-muted-foreground pl-8">Score {entry.score}</div>
                         </div>
-                        <Button asChild variant="outline" size="sm">
+                        <Button asChild variant="outline" size="sm" className="shrink-0">
                           <a href={`/p/${entry.address}`}>View</a>
                         </Button>
                       </div>
@@ -321,40 +325,15 @@ export function PassportProfilePage() {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2">
-                    <ExternalField
-                      label="cNFT asset"
-                      value={passport.cnft.assetId}
-                      href={solscanAsset(passport.cnft.assetId, "devnet")}
-                    />
-                    <ExternalField
-                      label="Mint tx"
-                      value={passport.cnft.mintSignature}
-                      href={explorerTx(passport.cnft.mintSignature, "devnet")}
-                    />
+                    <ExternalField label="cNFT asset" value={passport.cnft.assetId} href={solscanAsset(passport.cnft.assetId, "devnet")} />
+                    <ExternalField label="Mint tx" value={passport.cnft.mintSignature} href={explorerTx(passport.cnft.mintSignature, "devnet")} />
                     {passport.cnft.freezeSignature && (
-                      <ExternalField
-                        label="setNonTransferableV2 tx"
-                        value={passport.cnft.freezeSignature}
-                        href={explorerTx(passport.cnft.freezeSignature, "devnet")}
-                      />
+                      <ExternalField label="setNonTransferableV2 tx" value={passport.cnft.freezeSignature} href={explorerTx(passport.cnft.freezeSignature, "devnet")} />
                     )}
-                    {/* Always show official collection — localStorage may have stale old-collection address */}
-                    <ExternalField
-                      label="Core collection"
-                      value={OFFICIAL_COLLECTION_MINT}
-                      href={explorerAddress(OFFICIAL_COLLECTION_MINT, "devnet")}
-                    />
-                    <ExternalField
-                      label="Merkle tree"
-                      value={OFFICIAL_MERKLE_TREE}
-                      href={explorerAddress(OFFICIAL_MERKLE_TREE, "devnet")}
-                    />
+                    <ExternalField label="Core collection" value={OFFICIAL_COLLECTION_MINT} href={explorerAddress(OFFICIAL_COLLECTION_MINT, "devnet")} />
+                    <ExternalField label="Merkle tree" value={OFFICIAL_MERKLE_TREE} href={explorerAddress(OFFICIAL_MERKLE_TREE, "devnet")} />
                     {passport.cnft.metadataUri && (
-                      <ExternalField
-                        label="Off-chain metadata"
-                        value={passport.cnft.metadataUri}
-                        href={passport.cnft.metadataUri}
-                      />
+                      <ExternalField label="Off-chain metadata" value={passport.cnft.metadataUri} href={passport.cnft.metadataUri} />
                     )}
                   </CardContent>
                 </Card>
