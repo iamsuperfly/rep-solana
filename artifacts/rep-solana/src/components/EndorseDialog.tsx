@@ -2,11 +2,10 @@
  * Endorse-a-passport flow.
  *
  * Sends a real 0.001 SOL transfer from the connected wallet to the
- * passport owner with an attached memo. The signature is stored on the
- * passport so anyone viewing the profile can verify the endorsement.
- *
- * Uses devnet by default for hackathon (no SOL cost).
- * Network is passed in from parent to match the passport's network.
+ * passport owner with an attached memo. The memo ALWAYS starts with
+ * "RepSolana endorse" (with optional ": <message>" suffix), making
+ * every endorsement discoverable by the on-chain scanner regardless
+ * of whether the user types a message.
  */
 import { useState } from "react";
 import {
@@ -30,7 +29,6 @@ import {
   TransactionInstruction,
   Connection,
 } from "@solana/web3.js";
-import { addEndorsement, type Endorsement } from "@/lib/passport";
 import { useToast } from "@/hooks/use-toast";
 import { Heart, Loader2 } from "lucide-react";
 import { useReputation } from "@/hooks/use-reputation";
@@ -47,8 +45,10 @@ export function EndorseDialog({
 }) {
   const { publicKey, sendTransaction, connected } = useWallet();
   const { toast } = useToast();
-  // Always fetch score from mainnet-beta — that's where real on-chain history lives.
-  const { data: endorserProfile } = useReputation(publicKey?.toBase58() ?? null, "mainnet-beta");
+  const { data: endorserProfile } = useReputation(
+    publicKey?.toBase58() ?? null,
+    "mainnet-beta",
+  );
 
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -62,11 +62,19 @@ export function EndorseDialog({
     if (!publicKey) return;
     setBusy(true);
     try {
-      // Create devnet connection for TX (hackathon: free devnet SOL, not real money)
-      const devnetConnection = new Connection("https://api.devnet.solana.com", "confirmed");
-      
+      const devnetConnection = new Connection(
+        "https://api.devnet.solana.com",
+        "confirmed",
+      );
+
       const recipient = new PublicKey(recipientAddress);
       const lamports = Math.floor(0.001 * LAMPORTS_PER_SOL);
+
+      // Build memo text — ALWAYS include the tag so the on-chain scanner
+      // can find this transaction regardless of whether a message was typed.
+      const memoText = message.trim()
+        ? `RepSolana endorse: ${message.slice(0, 140)}`
+        : "RepSolana endorse";
 
       const tx = new Transaction().add(
         SystemProgram.transfer({
@@ -74,34 +82,20 @@ export function EndorseDialog({
           toPubkey: recipient,
           lamports,
         }),
+        new TransactionInstruction({
+          keys: [],
+          programId: MEMO_PROGRAM_ID,
+          data: Buffer.from(memoText, "utf8"),
+        }),
       );
-
-      if (message.trim()) {
-        tx.add(
-          new TransactionInstruction({
-            keys: [],
-            programId: MEMO_PROGRAM_ID,
-            data: Buffer.from(`RepSolana endorse: ${message.slice(0, 140)}`, "utf8"),
-          }),
-        );
-      }
 
       const signature = await sendTransaction(tx, devnetConnection);
       await devnetConnection.confirmTransaction(signature, "confirmed");
 
-      const endorsement: Endorsement = {
-        from: publicKey.toBase58(),
-        amountSol: 0.001,
-        txSignature: signature,
-        message: message.trim() || undefined,
-        ts: Date.now(),
-        fromScore: endorserScore,
-      };
-      addEndorsement(recipientAddress, endorsement);
-
       toast({
         title: "Endorsement sent!",
-        description: "0.001 SOL transferred. Thanks for boosting trust on Solana.",
+        description:
+          "0.001 SOL transferred and recorded on-chain. Thanks for boosting trust on Solana.",
       });
       setOpen(false);
       setMessage("");
@@ -135,7 +129,8 @@ export function EndorseDialog({
           <DialogTitle>Endorse this passport</DialogTitle>
           <DialogDescription>
             Send 0.001 SOL on devnet as a verifiable on-chain endorsement.
-            Your signature is recorded forever. (Hackathon: devnet tokens, no real cost)
+            Your signature is recorded on the Solana blockchain permanently.
+            (Hackathon: devnet tokens, no real cost)
           </DialogDescription>
         </DialogHeader>
 
@@ -165,16 +160,12 @@ export function EndorseDialog({
         </div>
 
         <DialogFooter>
-          <Button
-            variant="ghost"
-            onClick={() => setOpen(false)}
-            disabled={busy}
-          >
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
             Cancel
           </Button>
           <Button
             onClick={handleEndorse}
-          disabled={busy || !canEndorse}
+            disabled={busy || !canEndorse}
             className="bg-gradient-solana text-white border-0 gap-2"
           >
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
