@@ -1,11 +1,15 @@
 import { Connection, PublicKey, ParsedTransactionWithMeta } from "@solana/web3.js";
-import { getDevnetRpcUrl } from "@/lib/bubblegum";
 
 const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const ENDORSE_LAMPORTS = 1_000_000; // 0.001 SOL
 const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
 const BATCH_SIZE = 25;
+
+// Use the public devnet RPC for endorsement scanning.
+// Helius is reserved for DAS (leaderboard) only — its free plan blocks
+// batch getParsedTransactions calls which is exactly what this scanner uses.
+const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 
 export interface OnChainEndorsement {
   from: string;
@@ -52,10 +56,9 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 }
 
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
-  const rpcUrl = getDevnetRpcUrl();
-  console.log("[scanEndorsements] address:", address, "| rpc:", rpcUrl);
+  console.log("[scanEndorsements] address:", address, "| rpc:", PUBLIC_DEVNET_RPC);
 
-  const conn = new Connection(rpcUrl, "confirmed");
+  const conn = new Connection(PUBLIC_DEVNET_RPC, "confirmed");
   let sigs: { signature: string; blockTime?: number | null }[];
   try {
     sigs = await conn.getSignaturesForAddress(new PublicKey(address), { limit: SCAN_LIMIT });
@@ -82,7 +85,6 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
         console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
       }
     } catch (err) {
-      // Skip this batch on rate-limit or network error — don't abort the whole scan
       console.warn(`[scanEndorsements] getParsedTransactions failed (batch ${i}-${i + BATCH_SIZE}), skipping:`, (err as Error).message);
       continue;
     }
@@ -135,14 +137,13 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  // Process addresses one at a time to avoid rate-limiting Helius with
-  // too many concurrent getParsedTransactions calls.
+  // Process addresses one at a time — sequential calls to the public RPC
+  // stay well within rate limits even for larger leaderboards.
   for (const address of addresses) {
     let endorsements: OnChainEndorsement[];
     try {
       endorsements = await scanEndorsements(address);
     } catch {
-      // getSignaturesForAddress failed for this address — skip it, don't abort the whole run
       stats.set(address, { endorsementWeight: 0, endorsementCount: 0 });
       continue;
     }
