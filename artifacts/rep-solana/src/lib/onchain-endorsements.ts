@@ -53,7 +53,6 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
   const rpcUrl = getDevnetRpcUrl();
-  // DEBUG: log which RPC endpoint is being used
   console.log("[scanEndorsements] address:", address, "| rpc:", rpcUrl);
 
   const conn = new Connection(rpcUrl, "confirmed");
@@ -78,13 +77,14 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
         maxSupportedTransactionVersion: 0,
         commitment: "confirmed",
       });
-      // DEBUG: log how many txs came back vs nulls
       const nullCount = txs.filter((t) => t === null).length;
       if (nullCount > 0) {
         console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
       }
     } catch (err) {
-      throw new Error(`[scanEndorsements] getParsedTransactions failed (batch ${i}-${i + BATCH_SIZE}): ${(err as Error).message}`);
+      // Skip this batch on rate-limit or network error — don't abort the whole scan
+      console.warn(`[scanEndorsements] getParsedTransactions failed (batch ${i}-${i + BATCH_SIZE}), skipping:`, (err as Error).message);
+      continue;
     }
 
     for (let j = 0; j < txs.length; j++) {
@@ -111,7 +111,6 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
       const { source, destination } = transfer;
       if (source !== address && destination !== address) continue;
 
-      // DEBUG: log each endorsement found
       console.log("[scanEndorsements] found endorsement:", { from: source, to: destination, memo, sig: sigMeta.signature });
 
       const msgRaw = memo.slice(ENDORSE_TAG.length).replace(/^:\s*/, "").trim();
@@ -136,27 +135,35 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  await Promise.all(
-    addresses.map(async (address) => {
-      const endorsements = await scanEndorsements(address);
-      const received = endorsements.filter((e) => e.to === address);
-      const latestByEndorser = new Map<string, OnChainEndorsement>();
-      for (const e of received) {
-        const existing = latestByEndorser.get(e.from);
-        if (!existing || e.ts > existing.ts) latestByEndorser.set(e.from, e);
-      }
+  // Process addresses one at a time to avoid rate-limiting Helius with
+  // too many concurrent getParsedTransactions calls.
+  for (const address of addresses) {
+    let endorsements: OnChainEndorsement[];
+    try {
+      endorsements = await scanEndorsements(address);
+    } catch {
+      // getSignaturesForAddress failed for this address — skip it, don't abort the whole run
+      stats.set(address, { endorsementWeight: 0, endorsementCount: 0 });
+      continue;
+    }
 
-      let weight = 0;
-      for (const from of latestByEndorser.keys()) {
-        const s = scoreByAddress.get(from) ?? 0;
-        if (s > 0) weight += s / 100;
-      }
-      stats.set(address, {
-        endorsementWeight: Number(weight.toFixed(2)),
-        endorsementCount: latestByEndorser.size,
-      });
-    }),
-  );
+    const received = endorsements.filter((e) => e.to === address);
+    const latestByEndorser = new Map<string, OnChainEndorsement>();
+    for (const e of received) {
+      const existing = latestByEndorser.get(e.from);
+      if (!existing || e.ts > existing.ts) latestByEndorser.set(e.from, e);
+    }
+
+    let weight = 0;
+    for (const from of latestByEndorser.keys()) {
+      const s = scoreByAddress.get(from) ?? 0;
+      if (s > 0) weight += s / 100;
+    }
+    stats.set(address, {
+      endorsementWeight: Number(weight.toFixed(2)),
+      endorsementCount: latestByEndorser.size,
+    });
+  }
 
   return stats;
 }
