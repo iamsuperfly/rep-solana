@@ -2,7 +2,7 @@ import { Connection, PublicKey, ParsedTransactionWithMeta } from "@solana/web3.j
 import { getDevnetRpcUrl } from "@/lib/bubblegum";
 
 const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
-const ENDORSE_LAMPORTS = 100_000; // 0.001 SOL
+const ENDORSE_LAMPORTS = 1_000_000; // 0.001 SOL
 const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
 const BATCH_SIZE = 25;
