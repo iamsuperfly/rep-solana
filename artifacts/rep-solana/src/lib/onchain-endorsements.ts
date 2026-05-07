@@ -52,14 +52,22 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 }
 
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
-  const conn = new Connection(getDevnetRpcUrl(), "confirmed");
+  const rpcUrl = getDevnetRpcUrl();
+  // DEBUG: log which RPC endpoint is being used
+  console.log("[scanEndorsements] address:", address, "| rpc:", rpcUrl);
+
+  const conn = new Connection(rpcUrl, "confirmed");
   let sigs: { signature: string; blockTime?: number | null }[];
   try {
     sigs = await conn.getSignaturesForAddress(new PublicKey(address), { limit: SCAN_LIMIT });
-  } catch {
+    console.log("[scanEndorsements] signatures fetched:", sigs.length);
+  } catch (err) {
+    throw new Error(`[scanEndorsements] getSignaturesForAddress failed for ${address}: ${(err as Error).message}`);
+  }
+  if (!sigs.length) {
+    console.log("[scanEndorsements] no signatures found for address");
     return [];
   }
-  if (!sigs.length) return [];
 
   const found: OnChainEndorsement[] = [];
   for (let i = 0; i < sigs.length; i += BATCH_SIZE) {
@@ -70,8 +78,13 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
         maxSupportedTransactionVersion: 0,
         commitment: "confirmed",
       });
-    } catch {
-      continue;
+      // DEBUG: log how many txs came back vs nulls
+      const nullCount = txs.filter((t) => t === null).length;
+      if (nullCount > 0) {
+        console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
+      }
+    } catch (err) {
+      throw new Error(`[scanEndorsements] getParsedTransactions failed (batch ${i}-${i + BATCH_SIZE}): ${(err as Error).message}`);
     }
 
     for (let j = 0; j < txs.length; j++) {
@@ -98,6 +111,9 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
       const { source, destination } = transfer;
       if (source !== address && destination !== address) continue;
 
+      // DEBUG: log each endorsement found
+      console.log("[scanEndorsements] found endorsement:", { from: source, to: destination, memo, sig: sigMeta.signature });
+
       const msgRaw = memo.slice(ENDORSE_TAG.length).replace(/^:\s*/, "").trim();
       found.push({
         from: source,
@@ -110,6 +126,7 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
     }
   }
 
+  console.log("[scanEndorsements] total endorsements found:", found.length);
   return found.sort((a, b) => b.ts - a.ts);
 }
 
