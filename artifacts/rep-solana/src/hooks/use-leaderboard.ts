@@ -7,6 +7,7 @@
  */
 import { useState, useEffect, useCallback } from "react";
 import { getOnChainLeaderboard, hasDasRpc, type OnChainLeaderboardEntry } from "@/lib/das";
+import { computeLiveEndorsementStats } from "@/lib/onchain-endorsements";
 
 export type { OnChainLeaderboardEntry };
 
@@ -35,7 +36,27 @@ export function useOnChainLeaderboard(): UseLeaderboardResult {
     setLoading(true);
     try {
       const data = await getOnChainLeaderboard();
-      setEntries(data);
+      const scoreByAddress = new Map(data.map((e) => [e.address, e.score]));
+      const liveStats = await computeLiveEndorsementStats(
+        data.map((e) => e.address),
+        scoreByAddress,
+      );
+      const merged = data
+        .map((entry) => {
+          const live = liveStats.get(entry.address);
+          if (!live) return entry;
+          return {
+            ...entry,
+            endorsementWeight: live.endorsementWeight,
+            endorsementCount: live.endorsementCount,
+          };
+        })
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          if (b.endorsementWeight !== a.endorsementWeight) return b.endorsementWeight - a.endorsementWeight;
+          return b.endorsementCount - a.endorsementCount;
+        });
+      setEntries(merged);
       setIsOnChain(true);
     } catch (err) {
       setError((err as Error).message);

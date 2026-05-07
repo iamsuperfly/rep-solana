@@ -100,8 +100,9 @@ export interface OnChainLeaderboardEntry {
   /** Tier label parsed from the cNFT name ("Legendary", "Trusted", …). */
   tier: string;
   assetId: string;
-  /** Endorsement weight baked into the cNFT at mint time (0 for pre-v2.1 passports). */
+  /** Endorsement weight shown on leaderboard (can be refreshed live). */
   endorsementWeight: number;
+  endorsementCount: number;
 }
 
 /**
@@ -139,7 +140,7 @@ export async function getOnChainLeaderboard(): Promise<OnChainLeaderboardEntry[]
 
     const existing = byOwner.get(owner);
     if (!existing || score > existing.score) {
-      byOwner.set(owner, { address: owner, score, tier, assetId: asset.id, endorsementWeight });
+      byOwner.set(owner, { address: owner, score, tier, assetId: asset.id, endorsementWeight, endorsementCount: 0 });
     }
   }
 

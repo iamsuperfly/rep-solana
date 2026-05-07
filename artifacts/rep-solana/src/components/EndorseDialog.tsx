@@ -32,6 +32,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { Heart, Loader2 } from "lucide-react";
 import { useReputation } from "@/hooks/use-reputation";
+import { getDevnetRpcUrl } from "@/lib/bubblegum";
 
 const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const ENDORSE_MIN_SCORE = 50;
@@ -62,10 +63,7 @@ export function EndorseDialog({
     if (!publicKey) return;
     setBusy(true);
     try {
-      const devnetConnection = new Connection(
-        "https://api.devnet.solana.com",
-        "confirmed",
-      );
+      const devnetConnection = new Connection(getDevnetRpcUrl(), "confirmed");
 
       const recipient = new PublicKey(recipientAddress);
       const lamports = Math.floor(0.001 * LAMPORTS_PER_SOL);
