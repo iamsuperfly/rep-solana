@@ -11,6 +11,10 @@ const BATCH_SIZE = 25;
 // batch getParsedTransactions calls which is exactly what this scanner uses.
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 export interface OnChainEndorsement {
   from: string;
   to: string;
@@ -75,18 +79,30 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
   for (let i = 0; i < sigs.length; i += BATCH_SIZE) {
     const batch = sigs.slice(i, i + BATCH_SIZE);
     let txs: (ParsedTransactionWithMeta | null)[];
+
+    // Fetch the batch — retry once after 1 s if the public RPC rate-limits us.
     try {
       txs = await conn.getParsedTransactions(batch.map((s) => s.signature), {
         maxSupportedTransactionVersion: 0,
         commitment: "confirmed",
       });
-      const nullCount = txs.filter((t) => t === null).length;
-      if (nullCount > 0) {
-        console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
+    } catch {
+      console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} rate-limited, retrying in 1 s…`);
+      await sleep(1000);
+      try {
+        txs = await conn.getParsedTransactions(batch.map((s) => s.signature), {
+          maxSupportedTransactionVersion: 0,
+          commitment: "confirmed",
+        });
+      } catch (err2) {
+        console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} failed after retry, skipping:`, (err2 as Error).message);
+        continue;
       }
-    } catch (err) {
-      console.warn(`[scanEndorsements] getParsedTransactions failed (batch ${i}-${i + BATCH_SIZE}), skipping:`, (err as Error).message);
-      continue;
+    }
+
+    const nullCount = txs.filter((t) => t === null).length;
+    if (nullCount > 0) {
+      console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
     }
 
     for (let j = 0; j < txs.length; j++) {
@@ -137,9 +153,12 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  // Process addresses one at a time — sequential calls to the public RPC
-  // stay well within rate limits even for larger leaderboards.
-  for (const address of addresses) {
+  // Process addresses one at a time with a pause between each to stay within
+  // the public devnet RPC rate limit.
+  for (let i = 0; i < addresses.length; i++) {
+    const address = addresses[i];
+    if (i > 0) await sleep(400);
+
     let endorsements: OnChainEndorsement[];
     try {
       endorsements = await scanEndorsements(address);
