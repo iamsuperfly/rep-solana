@@ -9,7 +9,7 @@
  * are visible cross-device and cross-browser.
  */
 import { useEffect, useState, useCallback } from "react";
-import { scanEndorsements, type OnChainEndorsement } from "@/lib/onchain-endorsements";
+import { scanEndorsements, invalidateScanCache, type OnChainEndorsement } from "@/lib/onchain-endorsements";
 
 export function useOnChainEndorsements(address: string | null) {
   const [received, setReceived] = useState<OnChainEndorsement[]>([]);
@@ -19,6 +19,9 @@ export function useOnChainEndorsements(address: string | null) {
 
   const reload = useCallback(async () => {
     if (!address) return;
+    // Always bust the cache on an explicit reload so stale entries
+    // (e.g. cached before an endorsement was sent) don't block fresh data.
+    invalidateScanCache(address);
     setLoading(true);
     setError(null);
     try {
