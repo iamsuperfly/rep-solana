@@ -4,43 +4,48 @@ const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const ENDORSE_LAMPORTS = 1_000_000; // 0.001 SOL
 const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
-const BATCH_SIZE = 25;
 
 // Use the public devnet RPC for endorsement scanning.
 // Helius is reserved for DAS (leaderboard) only — its free plan blocks
-// batch getParsedTransactions calls which is exactly what this scanner uses.
+// batch getParsedTransactions calls.
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 
-// ─── Global RPC throttle ────────────────────────────────────────────────────
+// ─── Global serialization queue ──────────────────────────────────────────────
 // Both useOnChainEndorsements (profile) and useOnChainLeaderboard (bulk) mount
-// at the same time on the profile page and share the same public RPC budget.
-// This module-level timestamp ensures at most one getParsedTransactions call
-// fires every 600 ms across ALL callers, regardless of which hook triggered it.
-let lastRpcAt = 0;
-const RPC_MIN_INTERVAL = 600; // ms
+// at the same time and share the same public RPC budget. A promise-chain queue
+// ensures at most one getParsedTransaction call is in-flight at a time across
+// ALL callers, with a small gap between calls.
+let rpcQueue: Promise<unknown> = Promise.resolve();
+let lastCallAt = 0;
+const RPC_GAP_MS = 250; // ms between individual transaction fetches
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function throttledGetParsedTxs(
+async function throttledGetTx(
   conn: Connection,
-  signatures: string[],
-): Promise<(ParsedTransactionWithMeta | null)[]> {
-  const wait = Math.max(0, lastRpcAt + RPC_MIN_INTERVAL - Date.now());
-  if (wait > 0) await sleep(wait);
-  lastRpcAt = Date.now();
-  return conn.getParsedTransactions(signatures, {
-    maxSupportedTransactionVersion: 0,
-    commitment: "confirmed",
-  });
+  signature: string,
+): Promise<ParsedTransactionWithMeta | null> {
+  // Chain onto the shared queue — serializes across all concurrent callers.
+  const call = rpcQueue.then(async () => {
+    const gap = lastCallAt === 0 ? 0 : Math.max(0, RPC_GAP_MS - (Date.now() - lastCallAt));
+    if (gap > 0) await sleep(gap);
+    lastCallAt = Date.now();
+    return conn.getParsedTransaction(signature, {
+      maxSupportedTransactionVersion: 0,
+      commitment: "confirmed",
+    });
+  }) as Promise<ParsedTransactionWithMeta | null>;
+  // Failures must not break the queue for subsequent callers
+  rpcQueue = call.catch(() => {});
+  return call;
 }
 
-// ─── Scan result cache ──────────────────────────────────────────────────────
-// When the profile hook scans address X, the result is cached here. The
-// leaderboard hook scans the same addresses shortly after — it reads the cache
-// instead of hitting the RPC again, saving both time and rate-limit budget.
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+// ─── Scan result cache ────────────────────────────────────────────────────────
+// When the profile hook scans an address the result is cached. The leaderboard
+// hook scans the same address moments later and gets the cached result for free.
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const scanCache = new Map<string, { data: OnChainEndorsement[]; at: number }>();
 
 export interface OnChainEndorsement {
@@ -76,10 +81,7 @@ function extractMemo(ix: AnyIx): string | null {
 function extractTransfer(ix: AnyIx): { source: string; destination: string; lamports: number } | null {
   if (ix.program !== "system") return null;
   const p = ix.parsed as
-    | {
-      type?: string;
-      info?: { source?: string; destination?: string; lamports?: number };
-    }
+    | { type?: string; info?: { source?: string; destination?: string; lamports?: number } }
     | undefined;
   if (p?.type !== "transfer") return null;
   const { source, destination, lamports } = p?.info ?? {};
@@ -90,88 +92,86 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
   // Return cached result if still fresh
   const cached = scanCache.get(address);
-  if (cached && Date.now() - cached.at < CACHE_TTL) {
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
     console.log("[scanEndorsements] cache hit:", address, "| found:", cached.data.length);
     return cached.data;
   }
 
-  console.log("[scanEndorsements] address:", address, "| rpc:", PUBLIC_DEVNET_RPC);
-
+  console.log("[scanEndorsements] address:", address);
   const conn = new Connection(PUBLIC_DEVNET_RPC, "confirmed");
-  let sigs: { signature: string; blockTime?: number | null }[];
+
+  // ── Step 1: getSignaturesForAddress ──────────────────────────────────────
+  // This call returns the memo text inline for each signature — no
+  // getParsedTransactions needed for the initial filter pass.
+  let sigs: { signature: string; blockTime?: number | null; memo?: string | null }[];
   try {
     sigs = await conn.getSignaturesForAddress(new PublicKey(address), { limit: SCAN_LIMIT });
     console.log("[scanEndorsements] signatures fetched:", sigs.length);
   } catch (err) {
-    throw new Error(`[scanEndorsements] getSignaturesForAddress failed for ${address}: ${(err as Error).message}`);
+    throw new Error(`[scanEndorsements] getSignaturesForAddress failed: ${(err as Error).message}`);
   }
+
   if (!sigs.length) {
-    console.log("[scanEndorsements] no signatures found for address");
-    const empty: OnChainEndorsement[] = [];
-    scanCache.set(address, { data: empty, at: Date.now() });
-    return empty;
+    scanCache.set(address, { data: [], at: Date.now() });
+    return [];
   }
 
+  // ── Step 2: Pre-filter by memo field ─────────────────────────────────────
+  // The memo field is included in getSignaturesForAddress response for free.
+  // For a typical wallet with 200 transactions, maybe 0–5 will match.
+  // This eliminates batch getParsedTransactions calls entirely for most addresses.
+  const candidates = sigs.filter((s) => s.memo?.includes(ENDORSE_TAG));
+  console.log("[scanEndorsements] memo-filtered candidates:", candidates.length, "of", sigs.length);
+
+  if (!candidates.length) {
+    scanCache.set(address, { data: [], at: Date.now() });
+    return [];
+  }
+
+  // ── Step 3: Fetch only the candidate transactions ─────────────────────────
+  // Typically 0–3 calls per address vs 1–8 full batches of 25 before.
+  // Goes through the shared queue to coordinate with concurrent hook calls.
   const found: OnChainEndorsement[] = [];
-  for (let i = 0; i < sigs.length; i += BATCH_SIZE) {
-    const batch = sigs.slice(i, i + BATCH_SIZE);
-    let txs: (ParsedTransactionWithMeta | null)[];
-
-    // Throttled fetch — retry once after 1 s if still rate-limited
+  for (const sigMeta of candidates) {
+    let tx: ParsedTransactionWithMeta | null;
     try {
-      txs = await throttledGetParsedTxs(conn, batch.map((s) => s.signature));
-    } catch {
-      console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} rate-limited, retrying in 1 s…`);
-      await sleep(1000);
-      try {
-        txs = await throttledGetParsedTxs(conn, batch.map((s) => s.signature));
-      } catch (err2) {
-        console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} failed after retry, skipping:`, (err2 as Error).message);
-        continue;
-      }
+      tx = await throttledGetTx(conn, sigMeta.signature);
+    } catch (err) {
+      console.warn("[scanEndorsements] getParsedTransaction failed, skipping:", (err as Error).message);
+      continue;
+    }
+    if (!tx || tx.meta?.err) continue;
+
+    const ixs: AnyIx[] = [
+      ...(tx.transaction.message.instructions as AnyIx[]),
+      ...(tx.meta.innerInstructions?.flatMap((ii) => ii.instructions as AnyIx[]) ?? []),
+    ];
+
+    let transfer: { source: string; destination: string; lamports: number } | null = null;
+    let memo: string | null = null;
+    for (const ix of ixs) {
+      const t = extractTransfer(ix);
+      if (t) transfer = t;
+      const m = extractMemo(ix);
+      if (m) memo = m;
     }
 
-    const nullCount = txs.filter((t) => t === null).length;
-    if (nullCount > 0) {
-      console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE}: ${nullCount}/${txs.length} txs returned null`);
-    }
+    if (!transfer || !memo?.startsWith(ENDORSE_TAG)) continue;
 
-    for (let j = 0; j < txs.length; j++) {
-      const tx = txs[j];
-      const sigMeta = batch[j];
-      if (!tx || tx.meta?.err) continue;
+    const { source, destination } = transfer;
+    if (source !== address && destination !== address) continue;
 
-      const ixs: AnyIx[] = [
-        ...(tx.transaction.message.instructions as AnyIx[]),
-        ...(tx.meta.innerInstructions?.flatMap((ii) => ii.instructions as AnyIx[]) ?? []),
-      ];
+    console.log("[scanEndorsements] confirmed endorsement:", { from: source, to: destination, sig: sigMeta.signature });
 
-      let transfer: { source: string; destination: string; lamports: number } | null = null;
-      let memo: string | null = null;
-      for (const ix of ixs) {
-        const t = extractTransfer(ix);
-        if (t) transfer = t;
-        const m = extractMemo(ix);
-        if (m) memo = m;
-      }
-
-      if (!transfer || !memo?.startsWith(ENDORSE_TAG)) continue;
-
-      const { source, destination } = transfer;
-      if (source !== address && destination !== address) continue;
-
-      console.log("[scanEndorsements] found endorsement:", { from: source, to: destination, memo, sig: sigMeta.signature });
-
-      const msgRaw = memo.slice(ENDORSE_TAG.length).replace(/^:\s*/, "").trim();
-      found.push({
-        from: source,
-        to: destination,
-        amountSol: 0.001,
-        txSignature: sigMeta.signature,
-        message: msgRaw || undefined,
-        ts: (sigMeta.blockTime ?? 0) * 1000,
-      });
-    }
+    const msgRaw = memo.slice(ENDORSE_TAG.length).replace(/^:\s*/, "").trim();
+    found.push({
+      from: source,
+      to: destination,
+      amountSol: 0.001,
+      txSignature: sigMeta.signature,
+      message: msgRaw || undefined,
+      ts: (sigMeta.blockTime ?? 0) * 1000,
+    });
   }
 
   const sorted = found.sort((a, b) => b.ts - a.ts);
@@ -186,9 +186,9 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  // Sequential loop — the global RPC throttle in scanEndorsements enforces
-  // 600 ms between getParsedTransactions calls, coordinating with any
-  // concurrent profile hook scans automatically.
+  // Sequential loop — scanEndorsements' promise queue handles RPC serialization.
+  // Most addresses will hit the memo-filter early and make zero getParsedTransaction
+  // calls, making this very fast in practice.
   for (const address of addresses) {
     let endorsements: OnChainEndorsement[];
     try {
