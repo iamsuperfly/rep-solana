@@ -1,5 +1,8 @@
 # RepSolana · Solana Reputation Passport
 
+**PREVIEW:**
+![eaf66f14-4035-4788-bdb1-06803cdcfe89.png](https://github.com/user-attachments/assets/261f0b12-b57a-413a-be2f-8943365f6b05)
+
 **One passport. Every Solana dApp.** Build trust on Solana with soulbound cNFTs, transparent reputation scoring, and on-chain endorsements.
 
 Deployed live: https://rep-solana.vercel.app  
