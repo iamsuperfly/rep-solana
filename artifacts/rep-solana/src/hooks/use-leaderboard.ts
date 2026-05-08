@@ -5,7 +5,7 @@
  * Falls back to an empty list with `isOnChain: false` when no DAS-capable
  * RPC is configured (i.e. vanilla devnet endpoint).
  */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { getOnChainLeaderboard, hasDasRpc, type OnChainLeaderboardEntry } from "@/lib/das";
 import { computeLiveEndorsementStats } from "@/lib/onchain-endorsements";
 
@@ -26,11 +26,21 @@ export function useOnChainLeaderboard(): UseLeaderboardResult {
   const [isOnChain, setIsOnChain] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Guard against React Strict Mode's double-invocation of effects in
+  // development. Without this, two concurrent computeLiveEndorsementStats
+  // loops run simultaneously, doubling the RPC call volume and triggering
+  // public devnet rate limits on every page load.
+  const loadingRef = useRef(false);
+
   const load = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+
     setError(null);
     if (!hasDasRpc()) {
       setLoading(false);
       setIsOnChain(false);
+      loadingRef.current = false;
       return;
     }
     setLoading(true);
@@ -63,10 +73,17 @@ export function useOnChainLeaderboard(): UseLeaderboardResult {
       setIsOnChain(false);
     } finally {
       setLoading(false);
+      loadingRef.current = false;
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
-  return { entries, loading, isOnChain, error, reload: load };
+  // For manual reload: reset the guard first so the call goes through
+  const reload = useCallback(() => {
+    loadingRef.current = false;
+    void load();
+  }, [load]);
+
+  return { entries, loading, isOnChain, error, reload };
 }
