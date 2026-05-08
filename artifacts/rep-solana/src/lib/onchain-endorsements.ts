@@ -6,20 +6,17 @@ const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
 const BATCH_SIZE = 25;
 
-// Public devnet RPC for endorsement scanning.
-// Helius is reserved for DAS (leaderboard getAssetsByGroup) only — its free
-// plan blocks batch getParsedTransactions calls.
-const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
+// QuickNode devnet endpoint — set VITE_QUICKNODE_DEVNET_RPC in your environment.
+// Falls back to the public devnet RPC (rate-limited) if the var is missing.
+const DEVNET_RPC =
+  (import.meta.env.VITE_QUICKNODE_DEVNET_RPC as string | undefined) ??
+  "https://api.devnet.solana.com";
 
 // ─── Scan result cache (5 min TTL) ───────────────────────────────────────────
-// Profile hook and leaderboard hook both scan addresses. Caching prevents
-// double RPC work when the same address appears in both.
+// Prevents redundant scans when the profile hook and leaderboard hook both
+// request the same address within a short window.
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const scanCache = new Map<string, { data: OnChainEndorsement[]; at: number }>();
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
 
 export interface OnChainEndorsement {
   from: string;
@@ -65,19 +62,16 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
   const cached = scanCache.get(address);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-    console.log("[scanEndorsements] cache hit:", address, "| found:", cached.data.length);
     return cached.data;
   }
 
-  console.log("[scanEndorsements] address:", address);
-  const conn = new Connection(PUBLIC_DEVNET_RPC, "confirmed");
+  const conn = new Connection(DEVNET_RPC, "confirmed");
 
   let sigs: { signature: string; blockTime?: number | null }[];
   try {
     sigs = await conn.getSignaturesForAddress(new PublicKey(address), { limit: SCAN_LIMIT });
-    console.log("[scanEndorsements] signatures fetched:", sigs.length);
   } catch (err) {
-    throw new Error(`[scanEndorsements] getSignaturesForAddress failed: ${(err as Error).message}`);
+    throw new Error(`scanEndorsements: getSignaturesForAddress failed for ${address}: ${(err as Error).message}`);
   }
 
   if (!sigs.length) {
@@ -87,28 +81,16 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
 
   const found: OnChainEndorsement[] = [];
   for (let i = 0; i < sigs.length; i += BATCH_SIZE) {
-    if (i > 0) await sleep(200); // small gap between batches within one address
-
     const batch = sigs.slice(i, i + BATCH_SIZE);
     let txs: (ParsedTransactionWithMeta | null)[];
-
-    const fetchBatch = () =>
-      conn.getParsedTransactions(batch.map((s) => s.signature), {
+    try {
+      txs = await conn.getParsedTransactions(batch.map((s) => s.signature), {
         maxSupportedTransactionVersion: 0,
         commitment: "confirmed",
       });
-
-    try {
-      txs = await fetchBatch();
-    } catch {
-      console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} rate-limited, retrying in 1 s…`);
-      await sleep(1000);
-      try {
-        txs = await fetchBatch();
-      } catch (err2) {
-        console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} failed after retry, skipping:`, (err2 as Error).message);
-        continue;
-      }
+    } catch (err) {
+      console.warn(`scanEndorsements: batch ${i}–${i + BATCH_SIZE} failed, skipping:`, (err as Error).message);
+      continue;
     }
 
     for (let j = 0; j < txs.length; j++) {
@@ -135,8 +117,6 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
       const { source, destination } = transfer;
       if (source !== address && destination !== address) continue;
 
-      console.log("[scanEndorsements] found endorsement:", { from: source, to: destination, sig: sigMeta.signature });
-
       const msgRaw = memo.slice(ENDORSE_TAG.length).replace(/^:\s*/, "").trim();
       found.push({
         from: source,
@@ -151,7 +131,6 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
 
   const sorted = found.sort((a, b) => b.ts - a.ts);
   scanCache.set(address, { data: sorted, at: Date.now() });
-  console.log("[scanEndorsements] total endorsements found:", sorted.length);
   return sorted;
 }
 
@@ -161,10 +140,9 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  for (let i = 0; i < addresses.length; i++) {
-    if (i > 0) await sleep(1000); // 1 s between addresses — well within public RPC limits
-
-    const address = addresses[i];
+  // Run sequentially — QuickNode handles concurrent batch calls fine, but
+  // sequential is gentler and the cache makes repeated scans instant anyway.
+  for (const address of addresses) {
     let endorsements: OnChainEndorsement[];
     try {
       endorsements = await scanEndorsements(address);
