@@ -6,15 +6,10 @@ const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
 const BATCH_SIZE = 25;
 
-// QuickNode devnet endpoint — set VITE_QUICKNODE_DEVNET_RPC in your environment.
-// Falls back to the public devnet RPC (rate-limited) if the var is missing.
 const DEVNET_RPC =
   (import.meta.env.VITE_QUICKNODE_DEVNET_RPC as string | undefined) ??
   "https://api.devnet.solana.com";
 
-// ─── Scan result cache (5 min TTL) ───────────────────────────────────────────
-// Prevents redundant scans when the profile hook and leaderboard hook both
-// request the same address within a short window.
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const scanCache = new Map<string, { data: OnChainEndorsement[]; at: number }>();
 
@@ -25,6 +20,15 @@ export interface OnChainEndorsement {
   txSignature: string;
   message?: string;
   ts: number;
+}
+
+/**
+ * Drop a single address from the scan cache so the next call to
+ * scanEndorsements() fetches fresh data from the chain.
+ * Call this after a new endorsement is sent (for both sender and recipient).
+ */
+export function invalidateScanCache(address: string): void {
+  scanCache.delete(address);
 }
 
 type AnyIx = {
@@ -140,8 +144,6 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  // Run sequentially — QuickNode handles concurrent batch calls fine, but
-  // sequential is gentler and the cache makes repeated scans instant anyway.
   for (const address of addresses) {
     let endorsements: OnChainEndorsement[];
     try {

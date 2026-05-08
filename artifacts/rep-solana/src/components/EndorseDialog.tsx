@@ -33,6 +33,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Heart, Loader2 } from "lucide-react";
 import { useReputation } from "@/hooks/use-reputation";
 import { getDevnetRpcUrl } from "@/lib/bubblegum";
+import { invalidateScanCache } from "@/lib/onchain-endorsements";
 
 const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const ENDORSE_MIN_SCORE = 50;
@@ -40,9 +41,11 @@ const ENDORSE_MIN_SCORE = 50;
 export function EndorseDialog({
   recipientAddress,
   network,
+  onSuccess,
 }: {
   recipientAddress: string;
   network: "mainnet-beta" | "devnet";
+  onSuccess?: () => void;
 }) {
   const { publicKey, sendTransaction, connected } = useWallet();
   const { toast } = useToast();
@@ -90,6 +93,11 @@ export function EndorseDialog({
       const signature = await sendTransaction(tx, devnetConnection);
       await devnetConnection.confirmTransaction(signature, "confirmed");
 
+      // Bust the scan cache for both parties so the next profile load
+      // fetches fresh data instead of returning the pre-endorsement result.
+      invalidateScanCache(recipientAddress);
+      invalidateScanCache(publicKey.toBase58());
+
       toast({
         title: "Endorsement sent!",
         description:
@@ -97,6 +105,7 @@ export function EndorseDialog({
       });
       setOpen(false);
       setMessage("");
+      onSuccess?.();
     } catch (err) {
       const e = err as Error;
       toast({
