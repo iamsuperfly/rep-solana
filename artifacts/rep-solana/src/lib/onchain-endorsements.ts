@@ -11,9 +11,37 @@ const BATCH_SIZE = 25;
 // batch getParsedTransactions calls which is exactly what this scanner uses.
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 
+// ─── Global RPC throttle ────────────────────────────────────────────────────
+// Both useOnChainEndorsements (profile) and useOnChainLeaderboard (bulk) mount
+// at the same time on the profile page and share the same public RPC budget.
+// This module-level timestamp ensures at most one getParsedTransactions call
+// fires every 600 ms across ALL callers, regardless of which hook triggered it.
+let lastRpcAt = 0;
+const RPC_MIN_INTERVAL = 600; // ms
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+async function throttledGetParsedTxs(
+  conn: Connection,
+  signatures: string[],
+): Promise<(ParsedTransactionWithMeta | null)[]> {
+  const wait = Math.max(0, lastRpcAt + RPC_MIN_INTERVAL - Date.now());
+  if (wait > 0) await sleep(wait);
+  lastRpcAt = Date.now();
+  return conn.getParsedTransactions(signatures, {
+    maxSupportedTransactionVersion: 0,
+    commitment: "confirmed",
+  });
+}
+
+// ─── Scan result cache ──────────────────────────────────────────────────────
+// When the profile hook scans address X, the result is cached here. The
+// leaderboard hook scans the same addresses shortly after — it reads the cache
+// instead of hitting the RPC again, saving both time and rate-limit budget.
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+const scanCache = new Map<string, { data: OnChainEndorsement[]; at: number }>();
 
 export interface OnChainEndorsement {
   from: string;
@@ -60,6 +88,13 @@ function extractTransfer(ix: AnyIx): { source: string; destination: string; lamp
 }
 
 export async function scanEndorsements(address: string): Promise<OnChainEndorsement[]> {
+  // Return cached result if still fresh
+  const cached = scanCache.get(address);
+  if (cached && Date.now() - cached.at < CACHE_TTL) {
+    console.log("[scanEndorsements] cache hit:", address, "| found:", cached.data.length);
+    return cached.data;
+  }
+
   console.log("[scanEndorsements] address:", address, "| rpc:", PUBLIC_DEVNET_RPC);
 
   const conn = new Connection(PUBLIC_DEVNET_RPC, "confirmed");
@@ -72,7 +107,9 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
   }
   if (!sigs.length) {
     console.log("[scanEndorsements] no signatures found for address");
-    return [];
+    const empty: OnChainEndorsement[] = [];
+    scanCache.set(address, { data: empty, at: Date.now() });
+    return empty;
   }
 
   const found: OnChainEndorsement[] = [];
@@ -80,20 +117,14 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
     const batch = sigs.slice(i, i + BATCH_SIZE);
     let txs: (ParsedTransactionWithMeta | null)[];
 
-    // Fetch the batch — retry once after 1 s if the public RPC rate-limits us.
+    // Throttled fetch — retry once after 1 s if still rate-limited
     try {
-      txs = await conn.getParsedTransactions(batch.map((s) => s.signature), {
-        maxSupportedTransactionVersion: 0,
-        commitment: "confirmed",
-      });
+      txs = await throttledGetParsedTxs(conn, batch.map((s) => s.signature));
     } catch {
       console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} rate-limited, retrying in 1 s…`);
       await sleep(1000);
       try {
-        txs = await conn.getParsedTransactions(batch.map((s) => s.signature), {
-          maxSupportedTransactionVersion: 0,
-          commitment: "confirmed",
-        });
+        txs = await throttledGetParsedTxs(conn, batch.map((s) => s.signature));
       } catch (err2) {
         console.warn(`[scanEndorsements] batch ${i}-${i + BATCH_SIZE} failed after retry, skipping:`, (err2 as Error).message);
         continue;
@@ -143,8 +174,10 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
     }
   }
 
-  console.log("[scanEndorsements] total endorsements found:", found.length);
-  return found.sort((a, b) => b.ts - a.ts);
+  const sorted = found.sort((a, b) => b.ts - a.ts);
+  scanCache.set(address, { data: sorted, at: Date.now() });
+  console.log("[scanEndorsements] total endorsements found:", sorted.length);
+  return sorted;
 }
 
 export async function computeLiveEndorsementStats(
@@ -153,12 +186,10 @@ export async function computeLiveEndorsementStats(
 ): Promise<Map<string, { endorsementWeight: number; endorsementCount: number }>> {
   const stats = new Map<string, { endorsementWeight: number; endorsementCount: number }>();
 
-  // Process addresses one at a time with a pause between each to stay within
-  // the public devnet RPC rate limit.
-  for (let i = 0; i < addresses.length; i++) {
-    const address = addresses[i];
-    if (i > 0) await sleep(400);
-
+  // Sequential loop — the global RPC throttle in scanEndorsements enforces
+  // 600 ms between getParsedTransactions calls, coordinating with any
+  // concurrent profile hook scans automatically.
+  for (const address of addresses) {
     let endorsements: OnChainEndorsement[];
     try {
       endorsements = await scanEndorsements(address);
