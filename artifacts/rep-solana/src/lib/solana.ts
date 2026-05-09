@@ -125,12 +125,21 @@ export interface Badge {
   rarity: "common" | "rare" | "epic" | "legendary";
 }
 
+// --- Helpers -------------------------------------------------------------
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // --- Fetching ------------------------------------------------------------
 
 /**
  * Pull recent signatures + a sample of parsed transactions for a wallet,
  * and fold them into ActivityStats. We deliberately cap the scan window
  * to keep the public RPC happy.
+ *
+ * Parsed transactions are fetched in small sequential batches with a delay
+ * between each batch to avoid exceeding QuickNode's 15 req/s rate limit.
  */
 export async function fetchActivityStats(
   address: string,
@@ -161,15 +170,26 @@ export async function fetchActivityStats(
   }
 
   // Parse a sample of recent txs to extract program usage.
+  // Use sequential micro-batches with a delay to stay under the 15 req/s QuickNode cap.
+  // (Promise.allSettled over 40 items fires 40 concurrent RPC calls and trips the limiter.)
+  const PARSE_BATCH_SIZE = 4;
+  const PARSE_BATCH_DELAY_MS = 350;
   const sample = signatures.slice(0, maxParse);
-  const parsed = await Promise.allSettled(
-    sample.map((s) =>
-      conn.getParsedTransaction(s.signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: "confirmed",
-      }),
-    ),
-  );
+  const parsed: PromiseSettledResult<ParsedTransactionWithMeta | null>[] = [];
+
+  for (let i = 0; i < sample.length; i += PARSE_BATCH_SIZE) {
+    if (i > 0) await sleep(PARSE_BATCH_DELAY_MS);
+    const chunk = sample.slice(i, i + PARSE_BATCH_SIZE);
+    const results = await Promise.allSettled(
+      chunk.map((s) =>
+        conn.getParsedTransaction(s.signature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: "confirmed",
+        }),
+      ),
+    );
+    parsed.push(...results);
+  }
 
   const programCounts: Record<string, number> = {};
   const categoryCounts: Record<ProgramCategory, number> = {
@@ -442,3 +462,4 @@ export function truncate(s: string, head = 4, tail = 4): string {
   if (s.length <= head + tail + 3) return s;
   return `${s.slice(0, head)}…${s.slice(-tail)}`;
 }
+
