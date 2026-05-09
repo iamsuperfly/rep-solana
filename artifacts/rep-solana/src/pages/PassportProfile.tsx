@@ -49,6 +49,7 @@ export function PassportProfilePage() {
     received: endorsementsReceived,
     sent: endorsementsSent,
     loading: endorseLoading,
+    error: endorseError,
     reload: reloadEndorsements,
   } = useOnChainEndorsements(validAddress);
 
@@ -267,6 +268,10 @@ export function PassportProfilePage() {
                       <div className="py-6 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" />Scanning chain…
                       </div>
+                    ) : endorseError ? (
+                      <div className="text-sm text-destructive py-6 text-center">
+                        Failed to load endorsements: {endorseError}
+                      </div>
                     ) : endorsementsReceived.length === 0 ? (
                       <div className="text-sm text-muted-foreground py-6 text-center">
                         <Heart className="w-6 h-6 mx-auto mb-2 opacity-40" />
@@ -321,6 +326,10 @@ export function PassportProfilePage() {
                       {endorseLoading ? (
                         <div className="py-6 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
                           <Loader2 className="w-4 h-4 animate-spin" />Scanning chain…
+                        </div>
+                      ) : endorseError ? (
+                        <div className="text-sm text-destructive py-6 text-center">
+                          Failed to load outgoing endorsements: {endorseError}
                         </div>
                       ) : endorsementsSent.length === 0 ? (
                         <div className="text-sm text-muted-foreground py-6 text-center">
