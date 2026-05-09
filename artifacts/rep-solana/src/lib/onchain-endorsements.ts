@@ -4,7 +4,8 @@ const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const ENDORSE_LAMPORTS = 1_000_000; // 0.001 SOL
 const ENDORSE_TAG = "RepSolana endorse";
 const SCAN_LIMIT = 200;
-const BATCH_SIZE = 25;
+const BATCH_SIZE = 5; // reduced from 25 – each getParsedTransactions call counts as N requests on QuickNode
+const BATCH_DELAY_MS = 350; // pause between batches to stay under 15 req/s
 
 const DEVNET_RPC =
   (import.meta.env.VITE_QUICKNODE_DEVNET_RPC as string | undefined) ??
@@ -37,6 +38,10 @@ type AnyIx = {
   parsed?: unknown;
   data?: string;
 };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function extractMemo(ix: AnyIx): string | null {
   const pid = typeof ix.programId?.toString === "function" ? ix.programId.toString() : "";
@@ -85,6 +90,7 @@ export async function scanEndorsements(address: string): Promise<OnChainEndorsem
 
   const found: OnChainEndorsement[] = [];
   for (let i = 0; i < sigs.length; i += BATCH_SIZE) {
+    if (i > 0) await sleep(BATCH_DELAY_MS);
     const batch = sigs.slice(i, i + BATCH_SIZE);
     let txs: (ParsedTransactionWithMeta | null)[];
     try {
@@ -173,3 +179,4 @@ export async function computeLiveEndorsementStats(
 
   return stats;
 }
+
