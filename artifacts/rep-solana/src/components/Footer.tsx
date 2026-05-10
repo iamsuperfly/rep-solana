@@ -83,7 +83,7 @@ export function Footer() {
         </div>
 
         <div className="mt-8 pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span>© 2025 RepSolana · MIT License</span>
+          <span>© 2026 RepSolana · MIT License</span>
           <span>Solana Mainnet &amp; Devnet · Powered by Helius</span>
         </div>
       </div>
