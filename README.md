@@ -64,24 +64,23 @@ The repo includes `vercel.json` for SPA routing, so `/p/<address>` URLs work cor
 
 ### Scoring Algorithm
 
-The reputation score (0–100) is computed from:
+The reputation score (0–100) is computed additively from seven on-chain components. Each component is capped independently — the total always stays in the 0–100 range.
 
-| Component | Weight | Logic |
-|-----------|--------|-------|
-| **Wallet Age** | 15% | 0–4 years → 0–100 |
-| **Transaction Volume** | 15% | Lifetime SOL moved (0–100k SOL) |
-| **Reliability** | 15% | Successful txs / all txs attempted |
-| **DeFi Activity** | 15% | Swap/lending/staking presence |
-| **Staking Score** | 15% | Cumulative staked SOL (0–100k SOL) |
-| **NFT Culture** | 10% | NFT count (0–100) |
-| **Network Diversity** | 15% | Interaction with ≥5 unique programs |
+| Component | Max Points | Saturation Point | Logic |
+|-----------|:----------:|-----------------|-------|
+| **Wallet Age** | 20 pts | ~2 years (730 days) | `(ageDays / 730) × 20` |
+| **Activity Volume** | 25 pts | 200 transactions | `(totalTxs / 200) × 25` |
+| **Reliability** | 10 pts | 100% success rate | `successRate × 10` |
+| **DeFi Engagement** | 15 pts | 10 DeFi interactions | `(defiTxs / 10) × 15` |
+| **Staking** | 10 pts | 5 staking actions | 4 pts base (if any staking) + `(count / 5) × 6` |
+| **NFT Culture** | 10 pts | 8 NFT interactions | `(nftTxs / 8) × 10` |
+| **Diversity** | 10 pts | 12 unique programs | `(uniquePrograms / 12) × 10` |
 
 Scores are **recomputed on every visit** from public RPC data (Mainnet and Devnet). No indexing required.
 
 ### Endorsement System
 
 - **One active endorsement per endorser per wallet** (new endorsements replace old ones).
-- **Max 5 active endorsements per wallet** (oldest drop off).
 - **Minimum endorser score: 50** to send endorsements.
 - **Endorsement weight = endorser score / 100** (weighted contribution to leaderboard).
 
@@ -137,7 +136,8 @@ pnpm run preview
 
 - **`src/lib/passport.ts`** — Core scoring, endorsement, and leaderboard logic
 - **`src/lib/bubblegum.ts`** — Metaplex Bubblegum cNFT minting (devnet)
-- **`src/lib/reputation.ts`** — On-chain score calculation from RPC
+- **`src/lib/solana.ts`** — On-chain score calculation from RPC
+- **`src/lib/onchain-endorsements.ts`** — On-chain endorsement scanning and caching
 - **`src/pages/PassportProfile.tsx`** — Public profile view with endorsement history
 - **`src/pages/Dashboard.tsx`** — User dashboard with leaderboard
 - **`public/api/meta.js`** — Vercel Edge function for passport metadata (cNFT)
@@ -156,11 +156,11 @@ Switch networks in the app UI. Testnet is the default for safety.
 ### How Your Score Changes
 
 - **Wallet age** increases automatically as your account ages
-- **Transaction volume** grows with every SOL transfer and swap
+- **Transaction volume** grows with every on-chain transaction
 - **Reliability** improves with confirmed txs (failed txs lower it)
-- **DeFi activity** unlocked by using Serum, Kamino, Raydium, etc.
-- **Staking** grows with SOL locked in validators
-- **NFTs** counted from your current holdings
+- **DeFi activity** unlocked by using Jupiter, Orca, Raydium, Kamino, Drift, etc.
+- **Staking** grows with SOL locked in validators or liquid staking protocols
+- **NFTs** counted from Magic Eden, Tensor, and Metaplex interactions
 - **Network diversity** measured by unique program interactions
 
 **Score is recomputed fresh every page load** from Helius RPC (configurable). No caching or delays.
@@ -197,7 +197,7 @@ We're open-sourced under MIT. PRs welcome!
 
 ## License
 
-MIT © 2025 RepSolana
+MIT © 2026 RepSolana
 
 ---
 
